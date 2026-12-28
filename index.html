@@ -111,7 +111,7 @@ section .row{flex-wrap:wrap;gap:12px}
 <link rel="manifest" href="/app.webmanifest">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
-<meta name="description" content="Duel clockwork forts across six mountain passes. Read the wind, break the terrain and choose the right shell against the computer or a friend.">
+<meta name="description" content="Duel across twelve destructible mountain passes. Use thermal lifts and ice ricochets to outwit moving shields and interception balloons.">
 <link rel="author" href="https://og-summit-siege.tituspainework.workers.dev/source/">
 <script src="/install.js" defer></script>
 </head>
@@ -179,15 +179,59 @@ const passes=[
  ['Copper Vale',[391,371,366,275,417,372,241,294,351,216,351,359,395],'#304763 #ffc58d #fff6be #de956b #aa6656 #623e4a #302c3f #f8ad59'],
  ['Night Spire',[405,390,391,302,406,273,105,278,405,333,408,415,379],'#0f173d #7785c0 #fbf6d3 #555e99 #454a7e #30345f #18213b #9ba8ec']
 ];
+// The upper passes add environmental rules to the ordinary duel.
+passes.push(
+ ['Steam Basin',[411,391,410,348,393,493,534,496,440,462,413,374,384],passes[1][2],'U','Steam lifts shots over the central vent.'],
+ ['Snowglass',[402,412,421,440,444,444,444,444,444,440,421,402,400],passes[2][2],'I','Core shells skip once off blue ice.'],
+ ['Air Patrol',[336,335,341,494,391,441,401,414,469,342,393,406,421],passes[3][2],'B','Balloons intercept shots. Hit them or arc above.'],
+ ['Iron Crown',[392,394,405,500,454,321,254,326,484,493,432,415,410],passes[4][2],'S','Drill shells pierce a fort’s first-hit shield.'],
+ ['Gear Wall',[415,409,426,353,458,501,489,475,393,447,400,397,401],passes[0][2],'W','The brass wall changes height each round.'],
+ ['Skyforge',[387,382,419,350,453,507,525,484,408,458,419,411,414],passes[5][2],'SUBW','Manage shields, steam, balloons and the brass wall.']
+);
+let arena='',balloons=[],wall=0,intercepted='';
+function hazards(){
+ wall=arena.includes('W')?165+[0,126,-48,71][(roundNo-1)%4]:0;
+}
+function equipment(){
+ if(arena.includes('U')){
+  const y=floorAt(600);
+  rect('#9ef5ff2e',468,-90,264,y+70);
+  for(let i=0;i<36;i++){
+   const x=487+noise(i)*226,u=(clock*.36+noise(i+6))%1;
+   c.globalAlpha=(1-u)*.59;disk('#dfecf7',x,y-u*(y+58),7+u*26);
+  }
+  c.globalAlpha=1;
+  for(let x=485;x<750;x+=62)line('#b8f9ff',6,x-14,y-89,x,y-117,x+14,y-89);
+ }
+ if(arena.includes('I'))for(let i=270;i<933;i+=12)line('#84e6ff',11,i,floorAt(i),i+12,floorAt(i+12));
+ if(wall){
+  const h=floorAt(600)-wall;
+  rect(ink,571,wall,58,h,8);
+  rect('#915639',576,wall+5,48,h-5,5);
+  for(let y=wall+13;y<floorAt(600);y+=31)line(gold,4,577,y,623,y+11);
+  gear(600,wall+18,36,clock*.7);
+ }
+ for(const b of balloons){
+  if(b.burst)continue;
+  line('#584f4d',2,b.x,b.y+40,b.x,floorAt(b.x));
+  for(const s of [-1,1])line(ink,2,b.x+35*s,b.y+17,b.x+12*s,b.y+60);
+  rect('#804733',b.x-14,b.y+58,28,17,4);
+  disk(ink,b.x,b.y,46);disk('#dd4340',b.x,b.y,42);disk('#ffdd84',b.x,b.y,36,6);
+  disk(ink,b.x,b.y,26);disk(gold,b.x,b.y,12);
+ }
+ for(const f of forts)if(f.shield){
+  disk('#81f4f734',f.x,f.y-61,103);disk('#bdf9ff',f.x,f.y-61,103,5);
+ }
+}
 const shells=[
  ['Core','Unlimited shells. Aim for a direct hit.',96,46,65],
  ['Split','Splits into three lighter shells at the top.',83,27,48],
  ['Drill','Tunnels through rock before bursting.',132,55,102]
 ];
-let records=Array(6).fill(null),muted=false;
+let records=Array(12).fill(null),muted=false;
 try{
  const data=JSON.parse(localStorage.getItem('summit:v1'));
- if(data?.records?.length===6)records=data.records;
+ if(Array.isArray(data?.records))data.records.slice(0,12).forEach((x,i)=>records[i]=x);
  muted=!!data?.muted;
 }catch{}
 function save(){try{localStorage.setItem('summit:v1',JSON.stringify({records,muted}))}catch{}}
@@ -210,6 +254,8 @@ let clock=0,delay,shake,balls,particles,damage,hit,active,shotPath;
 function floorAt(x){return terrain[clamp(round(x),0,1200)]}
 function prepare(n){
  level=n;pal=passes[n][2].split(' ');
+ arena=passes[n][3]||'';
+ balloons=arena.includes('B')?[{x:377,y:180},{x:790,y:124}]:[];
  const heights=passes[n][1];
  terrain=Array.from({length:1201},(_,x)=>{
   const i=min(11,floor(x/100)),u=x/100-i;
@@ -218,15 +264,16 @@ function prepare(n){
   return mix(x<600?heights[1]:heights[11],hill,clamp((pad-67)/37,0,1));
  });
  original=terrain.slice();
- forts=[120,1080].map((x,i)=>({x,y:floorAt(x),hp:100,dir:i?-1:1,angle:43,power:73,type:0,ammo:[Infinity,2,2],flash:0,trail:[]}));
- turn=0;roundNo=1;wind=0;phase='aim';shake=0;hit=0;drag=null;
+ forts=[120,1080].map((x,i)=>({x,y:floorAt(x),hp:100,shield:arena.includes('S'),dir:i?-1:1,angle:43,power:73,type:0,ammo:[Infinity,2,2],flash:0,trail:[]}));
+ turn=0;roundNo=1;hazards();wind=0;phase='aim';shake=0;hit=0;drag=null;
  balls=[];particles=[];damage=[];shotPath=[];active=forts[0];
 }
 function menu(n){
  prepare(n);mode='menu';
  $('level').textContent=passes[n][0];
- $('stars').textContent='Pass 0'+(n+1)+' / 06'+(records[n]?' · '+'★'.repeat(records[n].stars):'');
- $('prev').disabled=!n;$('next').disabled=n===5;
+ document.querySelector('#menu p').textContent=passes[n][4]||'Master the wind. Bring down the rival fort.';
+ $('stars').textContent='Pass '+String(n+1).padStart(2,'0')+' / 12'+(records[n]?' · '+'★'.repeat(records[n].stars):'');
+ $('prev').disabled=!n;$('next').disabled=n===11;
  ui();
 }
 function start(isSolo){
@@ -266,7 +313,7 @@ function begin(){
 }
 function panel(state,title,text,button,stars=0){
  mode=state;drag=null;$('dialog').hidden=false;
- $('chapter').textContent='Pass 0'+(level+1)+' · '+passes[level][0];
+ $('chapter').textContent='Pass '+String(level+1).padStart(2,'0')+' · '+passes[level][0];
  $('headline').textContent=title;$('detail').textContent=text;$('action').textContent=button;
  $('medals').textContent=stars?'★'.repeat(stars)+'☆'.repeat(3-stars):'';
  $('restart').hidden=state==='help'||state==='lost'||(state==='won'&&!solo);
@@ -274,7 +321,7 @@ function panel(state,title,text,button,stars=0){
 }
 const how='Use the sliders or drag across the landscape to aim. The first dots predict the path. Faint dots show your last shot. Wind changes every round. Break the other fort before it breaks yours.';
 function pause(){
- if(mode==='play')panel('paused','Cease fire',how,'Resume');
+ if(mode==='play')panel('paused','Cease fire',(passes[level][4]||'')+' '+how,'Resume');
  else if(mode==='paused'){mode='play';$('dialog').hidden=true;controls()}
  else if(mode==='help')menu(level);
 }
@@ -286,7 +333,7 @@ function finish(){
  const stars=forts[0].hp>=70?3:forts[0].hp>=35?2:1;
  const best=records[level];
  if(!best||stars>best.stars||stars===best.stars&&roundNo<best.rounds){records[level]={stars,rounds:roundNo};save()}
- panel('won','Pass secured','Round '+roundNo+' · '+forts[0].hp+' health left. Best run earned '+records[level].stars+' stars in '+records[level].rounds+' rounds. Finish with 70 health for three stars.',level<5?'Next pass':'All passes',stars);
+ panel('won','Pass secured','Round '+roundNo+' · '+forts[0].hp+' health left. Best run earned '+records[level].stars+' stars in '+records[level].rounds+' rounds. Finish with 70 health for three stars.',level<11?'Next pass':'All passes',stars);
 }
 $('prev').onclick=()=>menu(level-1);$('next').onclick=()=>menu(level+1);
 $('solo').onclick=()=>start(true);$('versus').onclick=()=>start(false);
@@ -295,7 +342,7 @@ $('restart').onclick=()=>start(solo);$('home').onclick=()=>menu(level);
 $('action').onclick=()=>{
  if(mode==='help'||mode==='paused')pause();
  else if(mode==='lost'||!solo)start(solo);
- else menu(level===5?0:level+1);
+ else menu(level===11?0:level+1);
 };
 function aim(a,p){
  if(!isHuman())return;
@@ -338,13 +385,18 @@ function shell(f,a,p,type){
 // Both aiming and the CPU use the same fixed-step ballistics as a live round.
 function advance(v){
  v.x+=v.vx*step;v.y+=v.vy*step;
- v.vy+=336*step;v.vx+=wind*step;v.time+=step;
+ v.vy+=(arena.includes('U')&&abs(v.x-600)<132&&v.y>-90?47:336)*step;v.vx+=wind*step;v.time+=step;
  if(v.x<-15||v.x>1215||v.y>748||v.time>7)return 'out';
+ for(const b of balloons)if(!b.burst&&hypot(v.x-b.x,v.y-b.y)<45){v.block=b;return 'balloon'}
+ if(wall&&abs(v.x-600)<28&&v.y>wall&&v.type!==2)return 'wall';
  for(const f of forts){
   if(v.time<.16&&f===active)continue;
   if(abs(v.x-f.x)<49&&v.y>f.y-117&&v.y<f.y+3)return 'impact';
  }
  if(v.y>=floorAt(v.x)){
+  if(arena.includes('I')&&v.x>270&&v.x<940&&!v.skip&&!v.type&&v.vy>0){
+   v.vy*=-.66;v.vx*=.93;v.y=floorAt(v.x)-2;v.skip=true;return '';
+  }
   if(v.type!==2)return 'impact';
   v.depth+=hypot(v.vx,v.vy)*step;
   if(v.depth>=115||v.y>=620)return 'impact';
@@ -359,11 +411,11 @@ function plan(){
    let result;
    while(!result)result=advance(v);
    if(result==='out')continue;
-   const score=-(hypot(v.x-target.x,v.y-target.y+65)+abs(a-45)*.08+k*4+random()*9);
+   const score=(k===2&&target.shield?58:0)-(hypot(v.x-target.x,v.y-target.y+65)+abs(a-45)*.08+k*4+random()*9);
    if(score>best){best=score;angle=a;power=p;type=k}
   }
  }
- const error=max(3.1,13-level*1.17-min(7,(roundNo-1)*1.6));
+ const error=max(3.1,13-(level%6)*1.17-min(7,(roundNo-1)*1.6));
  active.angle=clamp(round(angle+error*(random()-.5)),10,80);
  active.power=clamp(round(power+error*(random()*2-1)),20,100);
  active.type=type;
@@ -377,7 +429,7 @@ function sparks(x,y,count,strength,color){
 function launch(){
  wake();drag=null;phase='flight';active.ammo[active.type]--;
  const v=shell(active,active.angle,active.power,active.type);
- balls=[v];hit=0;active.flash=.19;shotPath=[];
+ balls=[v];hit=0;intercepted='';active.flash=.19;shotPath=[];
  $('message').textContent=shells[active.type][0]+' in flight';
  controls();sparks(v.x,v.y,12,95,gold);fx(175,28,.32);
 }
@@ -393,6 +445,10 @@ function explode(v){
   const dx=max(0,abs(x-f.x)-49),dy=max(0,abs(y-f.y+59)-58);
   const amount=round(power*max(0,1-hypot(dx,dy)/radius));
   if(amount>0){
+   if(f.shield){
+    f.shield=false;
+    if(v.type!==2){intercepted='Shield broken';sparks(f.x,f.y-70,32,175,'#aaf4ff');continue}
+   }
    f.hp=max(0,f.hp-amount);hit+=amount;
    damage.push({x:f.x,y:f.y-142,t:1.2,n:amount});
   }
@@ -414,17 +470,22 @@ function run(dt){
     sparks(v.x,v.y,8,72,gold);fx(370,155,.09);
    }
    if(result){
+    if(result==='balloon'||result==='wall'){
+     if(v.block)v.block.burst=true;
+     intercepted=v.block?'Balloon down':'Wall blocked · try Drill';
+     sparks(v.x,v.y,31,130,gold);fx(220,73,.24);
+    }
     balls.splice(balls.indexOf(v),1);if(result==='impact')explode(v);
    }
   }
   if(!balls.length){
    active.trail=shotPath;phase='settle';delay=.88;
-   $('message').textContent=hit?hit+' damage':'Miss · Adjust your aim';
+   $('message').textContent=hit?hit+' damage':intercepted||'Miss · Adjust your aim';
   }
  }else if(phase==='settle'&&(delay-=dt)<=0){
   if(forts.some(f=>!f.hp)){finish();return}
   turn=1-turn;
-  if(!turn){roundNo++;wind=round((random()-.5)*(42+level*8))}
+  if(!turn){roundNo++;hazards();wind=round((random()-.5)*(42+(level%6)*8))}
   begin();
  }
  for(const f of forts){
@@ -569,7 +630,7 @@ function aimGuide(){
 function render(){
  horizon();
  c.save();c.translate(ox+(random()-.5)*shake*39,oy+(random()-.5)*shake*39);c.scale(sx,sy);
- mountains();
+ mountains();equipment();
  forts.forEach(fort);
  if(mode==='play'&&phase==='aim')aimGuide();
  for(const v of balls){

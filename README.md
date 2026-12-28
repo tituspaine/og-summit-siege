@@ -2,7 +2,7 @@
 
 [Play in a browser](https://og-summit-siege.tituspainework.workers.dev/) · [OG Games](https://oggames.orendrix.com/#game/summit-siege)
 
-Duel clockwork forts across six mountain passes. Read the wind, break the terrain and choose the right shell against the computer or a friend.
+Duel across twelve destructible mountain passes. Use thermal lifts and ice ricochets to outwit moving shields and interception balloons.
 
 ## How to play
 
